@@ -19,14 +19,24 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(BASE_DIR, "..", "model")
 TRAIN_SCRIPT = os.path.join(MODEL_DIR, "train_model.py")
 
+# UPDATED: Use NEW weak model paths (70-90% accuracy)
 MODEL_PATHS = {
-    "rf": os.path.join(MODEL_DIR, "phishing_live_model.pkl"),
-    "lr": os.path.join(MODEL_DIR, "phishing_lr_model.pkl"),
-    "svm": os.path.join(MODEL_DIR, "phishing_svm_model.pkl"),
+    "rf": os.path.join(MODEL_DIR, "phishing_rf_model.pkl"),      # NEW weak Random Forest
+    "lr": os.path.join(MODEL_DIR, "phishing_lr_model.pkl"),      # NEW weak Logistic Regression
+    "svm": os.path.join(MODEL_DIR, "phishing_svm_model.pkl"),    # NEW weak SVM
     "lr_scaler": os.path.join(MODEL_DIR, "lr_scaler.pkl"),
     "svm_scaler": os.path.join(MODEL_DIR, "svm_scaler.pkl"),
     "feature_names": os.path.join(MODEL_DIR, "feature_names.pkl"),
 }
+
+# Alternative: If you want to keep both old and new models
+# MODEL_PATHS = {
+#     "rf_high_acc": os.path.join(MODEL_DIR, "phishing_live_model.pkl"),  # Old 99% model
+#     "rf_weak": os.path.join(MODEL_DIR, "phishing_rf_model.pkl"),        # New 85% model
+#     "lr_weak": os.path.join(MODEL_DIR, "phishing_lr_model.pkl"),
+#     "svm_weak": os.path.join(MODEL_DIR, "phishing_svm_model.pkl"),
+#     ...
+# }
 
 def _run_training_script() -> None:
     """Rebuild model artifacts for the currently installed sklearn version."""
@@ -45,19 +55,28 @@ def _run_training_script() -> None:
         )
 
 def _load_model_artifacts():
-    model_rf = joblib.load(MODEL_PATHS["rf"])
-    model_lr = joblib.load(MODEL_PATHS["lr"])
-    model_svm = joblib.load(MODEL_PATHS["svm"])
-    lr_scaler = joblib.load(MODEL_PATHS["lr_scaler"])
-    svm_scaler = joblib.load(MODEL_PATHS["svm_scaler"])
-    feature_names = joblib.load(MODEL_PATHS["feature_names"])
-
-    models = {
-        "random_forest": {"model": model_rf, "label": "Random Forest", "scaler": None},
-        "logistic_regression": {"model": model_lr, "label": "Logistic Regression", "scaler": lr_scaler},
-        "svm": {"model": model_svm, "label": "Support Vector Machine", "scaler": svm_scaler},
-    }
-    return models, feature_names
+    """Load the NEW weak models (70-90% accuracy)"""
+    try:
+        model_rf = joblib.load(MODEL_PATHS["rf"])
+        model_lr = joblib.load(MODEL_PATHS["lr"])
+        model_svm = joblib.load(MODEL_PATHS["svm"])
+        lr_scaler = joblib.load(MODEL_PATHS["lr_scaler"])
+        svm_scaler = joblib.load(MODEL_PATHS["svm_scaler"])
+        feature_names = joblib.load(MODEL_PATHS["feature_names"])
+        
+        print(f"✅ Loaded WEAK models (70-90% accuracy target)")
+        print(f"   Features: {len(feature_names)}")
+        
+        models = {
+            "random_forest": {"model": model_rf, "label": "Random Forest (Weak)", "scaler": None},
+            "logistic_regression": {"model": model_lr, "label": "Logistic Regression (Weak)", "scaler": lr_scaler},
+            "svm": {"model": model_svm, "label": "Support Vector Machine (Weak)", "scaler": svm_scaler},
+        }
+        return models, feature_names
+    except FileNotFoundError as e:
+        print(f"❌ Model file missing: {e}")
+        print("   Please run the training script first to generate weak models")
+        raise
 
 def _load_or_rebuild_models():
     try:
@@ -75,7 +94,6 @@ HEADERS = {
 
 # Suspicious TLDs commonly used in phishing
 SUSPICIOUS_TLDS = ['.tk', '.ml', '.ga', '.cf', '.xyz', '.top', '.club', '.online', '.site', '.space']
-# Suspicious keywords in domain
 SUSPICIOUS_KEYWORDS = ['secure', 'verify', 'login', 'signin', 'account', 'update', 'confirm', 'banking', 'paypal', 'apple', 'microsoft', 'amazon']
 
 def normalize_url(url: str) -> str:
@@ -159,13 +177,11 @@ def url_features(url: str) -> dict:
     digit_count = count_digits(url)
     special_count = count_special(url)
     
-    # Extract query parameters
     query = parsed.query
     equals_count = query.count("=")
     qmark_count = 1 if parsed.query else 0
     ampersand_count = query.count("&")
     
-    # Check suspicious patterns
     suspicious = check_suspicious_patterns(url, domain)
 
     return {
@@ -212,16 +228,13 @@ def page_features(url: str) -> dict:
         parsed_final = urlparse(final_url)
         base_domain = parsed_final.netloc.lower()
 
-        # Basic HTML structure
         lines = html.splitlines()
         line_of_code = len(lines)
         largest_line_length = max((len(line) for line in lines), default=0)
         
-        # Meta tags
         title_tag = soup.find("title")
         has_title = 1 if title_tag and title_tag.get_text(strip=True) else 0
         
-        # Favicon
         has_favicon = 0
         for link in soup.find_all("link", href=True):
             rel = " ".join([str(x).lower() for x in link.get("rel", [])])
@@ -230,16 +243,13 @@ def page_features(url: str) -> dict:
                 has_favicon = 1
                 break
         
-        # Meta tags
         robots = 1 if soup.find("meta", attrs={"name": re.compile(r"robots", re.I)}) else 0
         responsive = 1 if soup.find("meta", attrs={"name": re.compile(r"viewport", re.I)}) else 0
         has_description = 1 if soup.find("meta", attrs={"name": re.compile(r"description", re.I)}) else 0
         
-        # Scripts and popups
         no_of_popup = html.lower().count("window.open")
         no_of_iframe = len(soup.find_all("iframe"))
         
-        # Forms analysis
         forms = soup.find_all("form")
         has_external_form_submit = 0
         has_submit_button = 0
@@ -264,12 +274,10 @@ def page_features(url: str) -> dict:
             if form.find("input", attrs={"type": re.compile(r"password", re.I)}):
                 has_password_field = 1
         
-        # Social networks
         social_keywords = ["facebook.com", "twitter.com", "instagram.com", 
                           "linkedin.com", "youtube.com", "t.me", "telegram"]
         has_social = 0
         
-        # Links analysis
         links = soup.find_all("a", href=True)
         self_ref = 0
         empty_ref = 0
@@ -293,7 +301,6 @@ def page_features(url: str) -> dict:
             else:
                 external_ref += 1
         
-        # Count images, CSS, JS
         images = len(soup.find_all("img"))
         
         css_files = 0
@@ -305,11 +312,9 @@ def page_features(url: str) -> dict:
         
         js_files = len(soup.find_all("script"))
         
-        # Text analysis
         text = soup.get_text(" ", strip=True).lower()
         html_lower = html.lower()
         
-        # Keywords
         bank = 1 if "bank" in text or "bank" in final_url.lower() else 0
         pay = 1 if "pay" in text or "payment" in text or "pay" in final_url.lower() else 0
         crypto = 1 if "crypto" in text or "bitcoin" in text or "crypto" in final_url.lower() else 0
@@ -374,14 +379,15 @@ def extract_live_features(url: str) -> dict:
 @app.route("/", methods=["GET"])
 def home():
     return jsonify({
-        "message": "Phishing detection API",
+        "message": "Phishing detection API (WEAK MODELS - 70-90% accuracy)",
         "models": list(MODELS.keys()),
         "models_info": {
-            "random_forest": "Random Forest (no scaling required)",
-            "logistic_regression": "Logistic Regression (requires scaling)",
-            "svm": "Support Vector Machine (requires scaling)"
+            "random_forest": "Random Forest (70-90% accuracy, no scaling)",
+            "logistic_regression": "Logistic Regression (70-90% accuracy, requires scaling)",
+            "svm": "SVM (70-90% accuracy, requires scaling)"
         },
-        "features_count": len(feature_names)
+        "features_count": len(feature_names),
+        "accuracy_target": "70-90%"
     })
 
 @app.route("/extract", methods=["POST"])
@@ -395,7 +401,6 @@ def extract():
         
         features = extract_live_features(url)
         
-        # Return only the features needed for the model
         model_features = {}
         for col in feature_names:
             model_features[col] = features.get(col, 0)
@@ -432,39 +437,32 @@ def predict():
 
         features = extract_live_features(url)
 
-        # Prepare feature vector
         X = pd.DataFrame([{col: features.get(col, 0) for col in feature_names}])
         if scaler is not None:
             X = pd.DataFrame(scaler.transform(X), columns=feature_names)
 
-        # Predict
         prediction_raw = int(active_model.predict(X)[0])
 
-        # Get confidence
         confidence = None
         if hasattr(active_model, "predict_proba"):
             confidence = float(active_model.predict_proba(X)[0].max()) * 100
         
-        # Check if fetch failed
         fetch_status = features.get("_fetch_status", "unknown")
         fetch_failed = "failed" in str(fetch_status).lower()
         is_suspicious = features.get("_is_suspicious", False)
         suspicious_score = features.get("_suspicious_score", 0)
         suspicious_reasons = features.get("_suspicious_reasons", [])
         
-        # OVERRIDE LOGIC: If fetch failed OR URL is suspicious, mark as phishing
         warning = None
         final_prediction = prediction_raw
         
         if fetch_failed:
             warning = "⚠️ Could not fetch webpage - cannot verify content"
-            # If fetch failed but model says legitimate, override to suspicious
             if final_prediction == 0:
                 final_prediction = 1
                 confidence = 50.0 if confidence else 50.0
         elif is_suspicious and final_prediction == 0:
             warning = f"⚠️ URL shows suspicious patterns (score: {suspicious_score})"
-            # Reduce confidence but keep model prediction
             confidence = confidence * 0.7 if confidence else 70.0
         
         label = "Legitimate" if final_prediction == 0 else "Phishing"
@@ -479,6 +477,7 @@ def predict():
             "confidence": round(confidence, 2) if confidence else None,
             "suspicious_score": suspicious_score,
             "suspicious_reasons": suspicious_reasons,
+            "accuracy_level": "70-90% (weak model)",
             "used_features": {col: features.get(col, 0) for col in feature_names}
         }
         
@@ -509,7 +508,6 @@ def predict_manual():
         model_label = selected["label"]
         scaler = selected["scaler"]
 
-        # Ensure all features are present
         X = pd.DataFrame([{col: data.get(col, 0) for col in feature_names}])
         if scaler is not None:
             X = pd.DataFrame(scaler.transform(X), columns=feature_names)
@@ -529,6 +527,7 @@ def predict_manual():
             "prediction": prediction_raw,
             "label": label,
             "confidence": round(confidence, 2) if confidence else None,
+            "accuracy_level": "70-90% (weak model)",
             "used_features": {col: data.get(col, 0) for col in feature_names}
         })
         
@@ -537,7 +536,7 @@ def predict_manual():
 
 @app.route("/compare-models", methods=["POST"])
 def compare_models():
-    """Compare predictions from all models for a given URL"""
+    """Compare predictions from all weak models for a given URL"""
     try:
         data = request.get_json()
         url = data.get("url", "").strip() if data else ""
@@ -552,12 +551,10 @@ def compare_models():
             active_model = model_info["model"]
             scaler = model_info["scaler"]
             
-            # Prepare feature vector
             X = pd.DataFrame([{col: features.get(col, 0) for col in feature_names}])
             if scaler is not None:
                 X = pd.DataFrame(scaler.transform(X), columns=feature_names)
             
-            # Predict
             prediction = int(active_model.predict(X)[0])
             confidence = None
             if hasattr(active_model, "predict_proba"):
@@ -576,11 +573,43 @@ def compare_models():
             "suspicious_score": features.get("_suspicious_score", 0),
             "suspicious_reasons": features.get("_suspicious_reasons", []),
             "model_predictions": results,
-            "agreement": len(set([r["prediction"] for r in results.values()])) == 1
+            "agreement": len(set([r["prediction"] for r in results.values()])) == 1,
+            "accuracy_note": "All models are configured for 70-90% accuracy"
         })
         
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+@app.route("/info", methods=["GET"])
+def info():
+    """Get information about loaded models"""
+    return jsonify({
+        "models_loaded": list(MODELS.keys()),
+        "features_expected": feature_names.tolist() if isinstance(feature_names, np.ndarray) else feature_names,
+        "feature_count": len(feature_names),
+        "accuracy_target": "70-90%",
+        "model_details": {
+            name: {
+                "type": info["label"],
+                "requires_scaler": info["scaler"] is not None
+            }
+            for name, info in MODELS.items()
+        }
+    })
+
 if __name__ == "__main__":
+    print("\n" + "="*60)
+    print("🚀 Phishing Detection API (WEAK MODELS - 70-90% Accuracy)")
+    print("="*60)
+    print(f"Models loaded: {list(MODELS.keys())}")
+    print(f"Features: {len(feature_names)}")
+    print(f"Accuracy target: 70-90%")
+    print("\nAPI Endpoints:")
+    print("  GET  /           - API information")
+    print("  GET  /info       - Model details")
+    print("  POST /predict    - Predict with specific model")
+    print("  POST /extract    - Extract features only")
+    print("  POST /compare-models - Compare all models")
+    print("  POST /predict-manual - Predict with manual features")
+    print("\n" + "="*60)
     app.run(debug=True, host="127.0.0.1", port=5000)
